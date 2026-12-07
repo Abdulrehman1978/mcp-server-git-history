@@ -1,0 +1,95 @@
+import pytest
+
+from conftest import git
+from git_history.git import GitError, Repo
+
+
+def test_not_a_repo(tmp_path):
+    with pytest.raises(GitError):
+        Repo(tmp_path)
+    with pytest.raises(GitError):
+        Repo(tmp_path / "missing")
+
+
+def test_root_is_toplevel_from_subdir(repo):
+    (repo / "sub").mkdir()
+    assert Repo(repo / "sub").root == repo.resolve()
+
+
+def test_log_basic_and_filters(repo):
+    r = Repo(repo)
+    subjects = [c.subject for c in r.log()]
+    assert subjects == ["feat: add mul", "refactor: rename app.py to calc.py", "fix: avoid negative zero in sub", "feat: initial calculator"]
+    assert [c.subject for c in r.log(author="grace")] == ["feat: add mul", "fix: avoid negative zero in sub"]
+    assert [c.subject for c in r.log(grep="NEGATIVE")] == ["fix: avoid negative zero in sub"]
+    assert len(r.log(max_count=1)) == 1
+    assert [c.subject for c in r.log(since="2026-01-09")] == ["feat: add mul", "refactor: rename app.py to calc.py"]
+    first = r.log()[-1]
+    assert set(first.files) == {"app.py", "README.md"} and first.date.startswith("2026-01-01")
+
+
+def test_file_history_follows_renames(repo):
+    hist = Repo(repo).file_history("calc.py")
+    assert [c.subject for c in hist][-1] == "feat: initial calculator"
+    assert len(hist) == 4 - 0  # every commit touched app.py/calc.py
+    with pytest.raises(GitError):
+        Repo(repo).file_history("never.py")
+
+
+def test_blame_runs_and_range(repo):
+    runs = Repo(repo).blame("calc.py")
+    by_summary = {r["summary"] for r in runs}
+    assert {"feat: initial calculator", "fix: avoid negative zero in sub", "feat: add mul"} <= by_summary
+    fix = next(r for r in runs if r["summary"].startswith("fix"))
+    assert fix["author"] == "Grace Hopper" and fix["start"] == 6 and fix["end"] == 7
+    only = Repo(repo).blame("calc.py", 1, 2)
+    assert len(only) == 1 and only[0]["start"] == 1 and only[0]["end"] == 2
+
+
+def test_line_history(repo):
+    out = Repo(repo).line_history("calc.py", 6, 7)
+    assert "fix: avoid negative zero in sub" in out and "+    return a - b or 0" in out
+
+
+def test_show_and_diff(repo):
+    r = Repo(repo)
+    sha = r.log(grep="negative")[0].sha
+    shown = r.show(sha[:8])
+    assert "Grace Hopper" in shown and "+    return a - b or 0" in shown
+    assert "+    return a - b or 0" not in r.show(sha, patch=False)
+    assert r.diff() == "(no differences)"
+    (repo / "calc.py").write_text("changed\n")
+    assert "-def add(a, b):" in r.diff()
+    assert "calc.py" in r.diff(stat_only=True)
+    first = r.log()[-1].sha
+    assert "calc.py" in r.diff(first, "HEAD", stat_only=True)
+
+
+def test_hot_files(repo):
+    rows = Repo(repo).hot_files()
+    assert rows[0][0] == "calc.py" and rows[0][2] == 2  # two authors
+    assert ("app.py", 2, 2) in rows
+
+
+@pytest.mark.parametrize("bad", ["--output=/tmp/x", "-p", "HEAD..main", "", "a b", "nope-branch"])
+def test_bad_refs_rejected(repo, bad):
+    with pytest.raises(GitError):
+        Repo(repo).ref(bad)
+
+
+def test_ref_variants(repo):
+    r = Repo(repo)
+    assert len(r.ref("HEAD~1")) == 40
+    git(repo, "tag", "v1")
+    assert r.ref("v1") == r.ref("HEAD")
+
+
+@pytest.mark.parametrize("bad", ["../outside.py", "/etc/passwd", "", "a\x00b"])
+def test_bad_paths_rejected(repo, bad):
+    with pytest.raises(GitError):
+        Repo(repo).path(bad)
+
+
+def test_integer_validation(repo):
+    with pytest.raises(GitError):
+        Repo(repo).log(max_count="lots")
