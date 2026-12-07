@@ -104,6 +104,7 @@ README.md        1        1
 - **No shell.** git is called with argument lists and a timeout (20 s), with no pager, `--no-ext-diff`, `--no-textconv`, and `core.fsmonitor=false`, so diff drivers and fsmonitor hooks are not run.
 - **Validated input.** Revisions are checked with `git rev-parse --verify` and may not start with `-` (no option injection). Paths must stay inside the repository.
 - **Bounded output.** Large diffs are truncated with a note telling the agent how to narrow the request.
+- **Configurable output limit.** `serve` and `call` accept `--max-output N` (default `60000`, minimum `1000`) to tune the per-result character limit.
 
 The repository's own local git config (for example clean/smudge filter drivers used when diffing the working tree) still applies, so point `--root` at repositories you trust. Whatever the agent reads goes to your model provider, as with any tool.
 

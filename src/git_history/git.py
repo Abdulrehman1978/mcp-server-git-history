@@ -17,7 +17,7 @@ from pathlib import Path
 SEP = "\x1f"   # unit separator between fields
 REC = "\x1e"   # record separator between commits
 DEFAULT_TIMEOUT = 20.0
-MAX_OUTPUT_CHARS = 60_000
+DEFAULT_MAX_OUTPUT_CHARS = 60_000
 _SAFE_REF = re.compile(r"^[A-Za-z0-9_./@{}~^:+-]{1,200}$")
 
 
@@ -36,8 +36,16 @@ class Commit:
 
 
 class Repo:
-    def __init__(self, root: Path, timeout: float = DEFAULT_TIMEOUT) -> None:
+    def __init__(
+        self,
+        root: Path,
+        timeout: float = DEFAULT_TIMEOUT,
+        max_output: int = DEFAULT_MAX_OUTPUT_CHARS,
+    ) -> None:
+        if isinstance(max_output, bool) or not isinstance(max_output, int) or max_output < 1_000:
+            raise GitError("max_output must be an integer of at least 1000")
         self.timeout = timeout
+        self.max_output = max_output
         root = Path(root).resolve()
         if not root.is_dir():
             raise GitError(f"not a directory: {root}")
@@ -165,7 +173,7 @@ class Repo:
         e = _clamp(end_line, s, 10**7)
         out = self._run(["log", f"-L{s},{e}:{p}", f"--max-count={_clamp(max_count, 1, 50)}", "--no-ext-diff", "--no-textconv",
                          "--format=commit %h  %as  %an%n    %s"])
-        return _truncate(out)
+        return _truncate(out, self.max_output)
 
     def show(self, rev: str, patch: bool = True, path: str | None = None) -> str:
         args = ["show", "--no-ext-diff", "--no-textconv", "--stat", "--format=commit %H%nAuthor: %an <%ae>%nDate:   %aI%n%n%B"]
@@ -174,7 +182,7 @@ class Repo:
         args += ["--end-of-options", self.ref(rev)]
         if path:
             args += ["--", self.path(path)]
-        return _truncate(self._run(args))
+        return _truncate(self._run(args), self.max_output)
 
     def diff(self, base: str | None = None, head: str | None = None, path: str | None = None, stat_only: bool = False) -> str:
         """Diff base..head; head omitted = working tree; base omitted = HEAD (uncommitted changes)."""
@@ -186,7 +194,7 @@ class Repo:
         if path:
             args += ["--", self.path(path)]
         out = self._run(args)
-        return _truncate(out) if out.strip() else "(no differences)"
+        return _truncate(out, self.max_output) if out.strip() else "(no differences)"
 
     def hot_files(self, max_commits: int = 300, since: str | None = None, top: int = 15, path: str | None = None) -> list[tuple[str, int, int]]:
         """Files changed most often: (path, commits touching it, distinct authors)."""
@@ -217,7 +225,7 @@ def _clamp(v, lo: int, hi: int) -> int:
     return max(lo, min(hi, v))
 
 
-def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
+def _truncate(text: str, limit: int = DEFAULT_MAX_OUTPUT_CHARS) -> str:
     if len(text) <= limit:
         return text
     return text[:limit] + f"\n… [truncated {len(text) - limit} characters; narrow with path, a line range, or stat_only]"

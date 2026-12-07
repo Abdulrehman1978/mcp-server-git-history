@@ -3,6 +3,8 @@ import json
 import subprocess
 import sys
 
+from conftest import git
+
 from git_history.cli import main
 from git_history.git import Repo
 from git_history.server import TOOLS, handle, serve
@@ -60,6 +62,36 @@ def test_cli_call(repo, capsys):
     assert main(["call", "show_commit", '{"rev": "nope"}', "--root", str(repo)]) == 1
     assert main(["call", "git_log", "[1]", "--root", str(repo)]) == 2
     assert main(["call", "git_log", "--root", str(repo.parent)]) == 2
+
+
+def test_cli_max_output_applies_to_call_and_serve(repo, monkeypatch, capsys):
+    captured = []
+
+    def fake_serve(r):
+        captured.append(r.max_output)
+
+    monkeypatch.setattr("git_history.cli.serve", fake_serve)
+    assert main(["serve", "--root", str(repo), "--max-output", "1200"]) == 0
+    assert captured == [1200]
+
+    monkeypatch.chdir(repo)
+    assert main([]) == 0
+    assert captured == [1200, 60_000]
+
+    (repo / "large.txt").write_text("x" * 2_000)
+    git(repo, "add", "large.txt")
+    git(repo, "commit", "-q", "-m", "add large file")
+    assert main(
+        ["call", "show_commit", '{"rev": "HEAD"}', "--root", str(repo), "--max-output", "1000"]
+    ) == 0
+    assert "[truncated " in capsys.readouterr().out
+
+
+def test_cli_rejects_max_output_below_minimum(repo):
+    import pytest
+
+    with pytest.raises(SystemExit):
+        main(["call", "git_log", "{}", "--root", str(repo), "--max-output", "999"])
 
 
 def test_stdio_subprocess(repo):

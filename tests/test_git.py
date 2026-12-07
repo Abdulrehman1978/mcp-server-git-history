@@ -1,6 +1,6 @@
 import pytest
-
 from conftest import git
+
 from git_history.git import GitError, Repo
 
 
@@ -63,6 +63,21 @@ def test_show_and_diff(repo):
     assert "calc.py" in r.diff(stat_only=True)
     first = r.log()[-1].sha
     assert "calc.py" in r.diff(first, "HEAD", stat_only=True)
+
+
+def test_show_uses_configured_output_limit(repo):
+    (repo / "large.txt").write_text("x" * 2_000)
+    git(repo, "add", "large.txt")
+    git(repo, "commit", "-q", "-m", "add large file")
+
+    shown = Repo(repo, max_output=1_000).show("HEAD")
+    assert "[truncated " in shown
+    assert len(shown) < 2_000
+
+
+def test_repo_rejects_output_limit_below_minimum(repo):
+    with pytest.raises(GitError, match="at least 1000"):
+        Repo(repo, max_output=999)
 
 
 def test_hot_files(repo):
